@@ -9,7 +9,7 @@
   const PORTS = {
     'QINGDAO, NANSHA, OUTPORTS': ['QINGDAO', 'NANSHA', 'RIZHAO', 'LIANYUNGANG', 'XIAMEN'],
     'TIANJIN, DALIAN': ['TIANJIN', 'DALIAN'],
-    'SHANGHAI, NINGBO': ['SHANGHAI', 'NINGBO']
+    'SHANGHAI, NINGBO': ['SHANGHAI', 'NINGBO', 'WUHAN']
   };
   const DUP_DAYS = 5;            // сегодня и 4 предыдущих календарных дня по столбцу A
   const MAX_AGE_HOURS = 12;      // заявка из буфера старше этого срока отклоняется
