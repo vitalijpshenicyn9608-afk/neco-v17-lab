@@ -1,11 +1,11 @@
-/* Independent Broker POD updater. Existing booking transport is untouched. */
+/* NECO V18.0.8. Independent Broker POD updater. Existing booking transport is untouched. */
 (function () {
 'use strict';
 const $ = id => document.getElementById(id);
 const norm = v => String(v == null ? '' : v).trim().replace(/\s+/g,' ').toUpperCase();
 const port = v => {
   const s = norm(v).replace(/\s/g,'');
-  const aliases = {QINGDAO:['QINGDAO','ЦИНДАО'],NANSHA:['NANSHA','НАНЬША'],NINGBO:['NINGBO','НИНБО','НИНГБО'],SHANGHAI:['SHANGHAI','ШАНХАЙ'],TIANJIN:['TIANJIN','ТЯНЬЦЗИНЬ'],DALIAN:['DALIAN','ДАЛЯНЬ'],RIZHAO:['RIZHAO','ЖИЧЖАО'],LIANYUNGANG:['LIANYUNGANG','ЛЯНЬЮНЬГАН','ЛЯНЬЮНЬГАНЬ']};
+  const aliases = {QINGDAO:['QINGDAO','ЦИНДАО'],NANSHA:['NANSHA','НАНЬША'],NINGBO:['NINGBO','НИНБО','НИНГБО'],SHANGHAI:['SHANGHAI','ШАНХАЙ'],TIANJIN:['TIANJIN','ТЯНЬЦЗИНЬ'],DALIAN:['DALIAN','ДАЛЯНЬ'],RIZHAO:['RIZHAO','ЖИЧЖАО'],LIANYUNGANG:['LIANYUNGANG','ЛЯНЬЮНЬГАН','ЛЯНЬЮНЬГАНЬ'],WUHAN:['WUHAN','УХАНЬ'],XIAMEN:['XIAMEN','СЯМЫНЬ','СЯМЭНЬ']};
   return Object.keys(aliases).find(k => aliases[k].includes(s)) || s;
 };
 const containerType = v => norm(v).replace(/[\s'’′`“”"]/g,'');
@@ -44,64 +44,145 @@ function groupVoyage(records) {
   if(unique.length > 1) return {code:'',why:'Разные рейсы у строк одного букинга'};
   return {code:unique[0]||'',why:unique.length ? '' : 'Рейс и плановый рейс отсутствуют'};
 }
-function calc(data, values, first) {
-  const groups = new Map();
+function calc(data, values, first, formulas=[]) {
+  const groups = new Map(), index = new Map(), result=[];
+  const full = v => key(v[2],v[10],v[4])+'|'+Number(v[3]);
+  const blank = (i,col) => !norm(values[i][col]) && !norm((formulas[i]||[])[col]);
   for (const r of data.rows) {
-    const k = key(r.booking,r.pol,r.type);
-    if (!groups.has(k)) groups.set(k,[]);
+    const k=key(r.booking,r.pol,r.type);
+    if(!groups.has(k)) groups.set(k,[]);
     groups.get(k).push(r);
   }
-  const counts = new Map();
-  for (const v of values) {
-    if (!norm(v[2])) continue;
-    const k = [norm(v[2]),containerType(v[4])].join('|');
-    counts.set(k,(counts.get(k)||0)+1);
+  values.forEach((v,i)=>{
+    if(!norm(v[2])) return;
+    if(!index.has(full(v))) index.set(full(v),[]);
+    index.get(full(v)).push(first+i);
+  });
+  const chosen=new Map();
+  if(data.schema===2 && Array.isArray(data.choices)) {
+    for(const c of data.choices) if(c && typeof c.id==='string') chosen.set(c.id,Number(c.row));
   }
-  const result=[];
-  for (let i=values.length-1;i>=0;i--) {
+  const reviews=[], blocked=new Set(), seen=new Set(), offered=new Set();
+  for(const [k,records] of groups) {
+    if(records.some(r=>norm(r.soc)!=='COC')) continue;
+    const cities=new Map(), keep=[];
+    for(const r of records) {
+      const city=norm(r.city);
+      if(!city){keep.push(r);continue;}
+      if(!cities.has(city)) cities.set(city,[]);
+      cities.get(city).push(r);
+    }
+    for(const [city,list] of cities) {
+      if(list.length===1){keep.push(list[0]);continue;}
+      const id=JSON.stringify(['src',k,city,list.map(r=>[r.sourceRow,r.qty,r.voyage,r.plannedVoyage])]);
+      const pick=list.filter(r=>Number(r.sourceRow)===chosen.get(id));
+      if(pick.length===1){keep.push(pick[0]);continue;}
+      blocked.add(k);
+      const r=list[0];
+      reviews.push({status:'choice',id,booking:r.booking,type:r.type,row:0,
+        why:'Брокер · '+r.booking+' · '+r.pol+' · '+r.type+' · '+r.city,
+        options:list.map(t=>({row:t.sourceRow,label:'Строка '+t.sourceRow+' · '+t.qty+' шт. · рейс '+(t.voyage||t.plannedVoyage||'—')}))});
+    }
+    if(!blocked.has(k)) groups.set(k,keep.sort((a,b)=>a.sourceRow-b.sourceRow));
+  }
+  for(let i=values.length-1;i>=0;i--) {
     const v=values[i], booking=norm(v[2]);
-    if (!booking) continue;
-    const podEligible=norm(v[6])==='PENDING' && !norm(v[11]);
-    const voyageEligible=!norm(v[7]);
-    if(!podEligible && !voyageEligible) continue;
-    const type=containerType(v[4]);
-    const records=groups.get(key(booking,v[10],type));
-    if (!records) continue;
-    const item={row:first+i, booking, type, city:'', voyage:'', podReady:false, voyageReady:false, status:'SKIP', why:''};
-    if ((counts.get([booking,type].join('|'))||0)!==1) item.why='Несколько строк букинга и типа в Excel';
-    else if (records.some(r=>norm(r.soc)!=='COC')) {item.status='SOC';item.why='SOC или смешанные SOC/COC';}
-    else if (records.reduce((n,r)=>n+Number(r.qty),0)!==Number(v[3])) item.why='Количество не совпало';
-    else {
-      if (podEligible) {
-        if (records.some(r=>!norm(r.city))) item.why='Нет города Drop Off';
-        else if (new Set(records.map(r=>norm(r.city))).size!==records.length) {item.why='Возможный дубль города';}
-        else {item.podReady=true; item.city=records.map(r=>String(r.city).trim()).join(' / ');}
-      }
-      if (voyageEligible) {
-        const chosen=groupVoyage(records);
-        if(chosen.code){item.voyageReady=true;item.voyage=chosen.code;}
-        else if(!item.why) item.why=chosen.why;
+    if(!booking) continue;
+    const k=key(booking,v[10],v[4]), records=groups.get(k);
+    if(!records) continue;
+    seen.add(k);
+    if(blocked.has(k)){
+      if(data.schema!==2) result.push({row:first+i,booking,type:containerType(v[4]),status:'SKIP',podReady:false,voyageReady:false,why:'Возможный дубль города в Брокере'});
+      continue;
+    }
+    const podEligible=norm(v[6])==='PENDING' && blank(i,11);
+    const voyageEligible=blank(i,7);
+    const type=containerType(v[4]), exactRows=index.get(full(v));
+    const item={row:first+i,booking,type,pol:port(v[10]),qty:Number(v[3]),city:'',voyage:'',
+      podReady:false,voyageReady:false,status:'SKIP',why:'',podFilled:!blank(i,11)};
+    if(records.some(r=>norm(r.soc)!=='COC')) {item.status='SOC';item.why='SOC или смешанные SOC/COC';}
+    else if(records.reduce((n,r)=>n+Number(r.qty),0)!==item.qty) item.why='Количество не совпало';
+    else if(exactRows.length>1 && exactRows.some(n=>blank(n-first,11)) && exactRows.some(n=>!blank(n-first,11))){
+      if(item.row!==exactRows[0]) continue;
+      item.status='CONFLICT';
+      item.why='Дубль с заполненным и пустым POD. Проверьте строки Excel: '+exactRows.map(n=>{
+        const t=values[n-first];
+        return n+' ('+(t[11]||(!blank(n-first,11)?'формула':'пусто'))+', G: '+(t[6]||'—')+')';
+      }).join(', ')+'. Вся группа оставлена без изменений.';
+    }
+    else if(!podEligible && !voyageEligible){
+      if(data.schema!==2) continue;
+      item.status=item.podFilled?'FILLED':'SKIP';
+      item.why=item.podFilled?'POD уже заполнен':'В G нет pending';
+    } else {
+      if(podEligible) {
+        const missing=records.filter(r=>!norm(r.city)).map(r=>r.sourceRow);
+        if(missing.length) item.why='Нет города Drop Off в строке Брокера: '+missing.join(', ');
+        else {
+          item.city=records.map(r=>String(r.city).trim()).join(' / ');
+          if(/^[=+@-]/.test(item.city)) item.why='Проверьте название города';
+          else item.podReady=true;
+        }
+      } else if(!item.podFilled) item.why='В G нет pending';
+      if(voyageEligible){
+        const code=groupVoyage(records);
+        if(code.code){item.voyageReady=true;item.voyage=code.code;}
+        else item.why=[item.why,code.why].filter(Boolean).join(' · ');
       }
       if(item.podReady || item.voyageReady) item.status='READY';
-      else if (item.why && (/Разные рейсы|Несколько.*рейсов/.test(item.why))) item.status='REVIEW';
+      if(exactRows.length>1) {
+        const id=JSON.stringify(['dst',full(v),exactRows.map(n=>{
+          const t=values[n-first];
+          return [n,t[0],t[1],t[5],t[6],t[7],t[11],t[12]];
+        })]);
+        if(chosen.get(id)!==item.row || !item.podReady){
+          if(!offered.has(id) && item.podReady && !chosen.has(id)) {
+            offered.add(id);
+            const options=[], info=[];
+            for(const n of exactRows) {
+              const t=values[n-first];
+              const label='Excel '+n+' · G '+(t[6]||'—')+' · H '+(t[7]||'—')+' · POD '+(t[11]||'—');
+              if(norm(t[6])==='PENDING' && blank(n-first,11)) options.push({row:n,label});
+              else info.push(label);
+            }
+            reviews.push({status:'choice',id,booking,type,row:0,
+              why:'Excel · '+booking+' · '+item.pol+' · '+type+' × '+item.qty+' · '+item.city+
+                  (info.length?'\nТолько для просмотра: '+info.join(' / '):''),options});
+          }
+          item.status='SKIP';item.podReady=false;item.voyageReady=false;
+          item.why='Несколько одинаковых строк в Excel (букинг, POL, тип, кол-во): '+exactRows.join(', ')+(item.why?' · '+item.why:'');
+        }
+      }
+      if(item.status==='READY') {
+        item.signature=JSON.stringify(v.slice(0,13));
+        item.source=records.map(r=>r.sourceRow);
+      }
     }
     result.push(item);
+  }
+  if(data.schema===2) {
+    for(const [k,rs] of groups) if(!seen.has(k)&&!blocked.has(k)){
+      result.push({booking:rs[0].booking,type:rs[0].type,row:0,status:'SKIP',why:'Нет совпадения по букингу, POL и типу в последних 500 строках'});
+    }
+    result.push(...reviews);
   }
   return result;
 }
 // Re-check the row just before the write; H and L are independent targets.
 async function writeOne(ctx, ws, item, data) {
-  const rg=ws.getRange('C'+item.row+':L'+item.row);rg.load('values');await ctx.sync();
-  const v=rg.values[0];
-  // C=0,D=1,E=2,G=4,H=5,K=8,L=9
-  if(norm(v[0])!==item.booking || containerType(v[2])!==item.type) return {pod:false,voyage:false};
-  const group=data.rows.filter(r=>key(r.booking,r.pol,r.type)===key(item.booking,v[8],item.type));
-  if(!group.length || group.some(r=>norm(r.soc)!=='COC') || group.reduce((n,r)=>n+Number(r.qty),0)!==Number(v[1])) return {pod:false,voyage:false};
-  const pod= item.podReady && norm(v[4])==='PENDING' && !norm(v[9]);
-  const voyage= item.voyageReady && !norm(v[5]);
+  const rg=ws.getRange('A'+item.row+':M'+item.row);
+  rg.load('values,formulas');await ctx.sync();
+  const v=rg.values[0], f=rg.formulas[0];
+  if(JSON.stringify(v)!==item.signature || port(v[10])!==item.pol || Number(v[3])!==item.qty) return {pod:false,voyage:false};
+  const pod=item.podReady && norm(v[6])==='PENDING' && !norm(v[11]) && !norm(f[11]);
+  const voyage=item.voyageReady && !norm(v[7]) && !norm(f[7]);
   if (!pod && !voyage) return {pod:false,voyage:false};
   if (pod) ws.getRange('L'+item.row).values=[[item.city]];
-  if (voyage) ws.getRange('H'+item.row).values=[[item.voyage]];
+  if (voyage) {
+    const h=ws.getRange('H'+item.row);
+    h.values=[[item.voyage]];
+    h.format.font.bold=false;
+  }
   await ctx.sync();
   const checks=[];
   if (pod) {const r=ws.getRange('L'+item.row);r.load('values');checks.push(['L',r,item.city]);}
@@ -126,9 +207,14 @@ function validateBook(data) {
     const expected = String(data.expectedWorkbookUrl || '').trim();
     if (!expected.startsWith('https://') || !url.startsWith('https://'))
       throw Error('Broker POD: отсутствует защищённая привязка основной книги.');
-    if (canonical(url) !== canonical(expected))
+    const docId = raw => {
+      const u=new URL(raw);
+      for(const [k,v] of u.searchParams) if(k.toLowerCase()==='sourcedoc') return v.toUpperCase();
+      return '';
+    };
+    if (canonical(url) !== canonical(expected) || docId(url)!==docId(expected))
       throw Error('Broker POD: открыта другая книга. Ожидалась: ' + expected + '; открыта: ' + url);
-    if (/ПРОБА/i.test(new URL(url).pathname))
+    if (/ПРОБА/i.test(decodeURIComponent(new URL(url).pathname)))
       throw Error('Broker POD: тестовая книга не разрешена в основном режиме.');
   } else {
     const filename = decodeURIComponent(new URL(url).pathname).split('/').filter(Boolean).pop() || '';
@@ -149,8 +235,9 @@ async function snapshot(data) {
     const h=header.values[0].map(norm);
     if (!h[2].includes('БУКИНГ') || !h[3].includes('КОЛИЧЕСТВО') || !h[4].includes('ТИП') || !h[6].includes('РЕЛИЗ') || !h[7].includes('РЕЙС') || h[10]!=='POL' || h[11]!=='POD') throw Error('Заголовки Excel A:M не соответствуют схеме.');
     const last=used.rowIndex+used.rowCount, first=Math.max(2,last-499);
-    const range=ws.getRange('A'+first+':M'+last);range.load('values');await ctx.sync();
-    return {first,values:range.values};
+    if(last<first) return {first,values:[],formulas:[]};
+    const range=ws.getRange('A'+first+':M'+last);range.load('values,formulas');await ctx.sync();
+    return {first,values:range.values,formulas:range.formulas};
   });
 }
 function resultText(rows) {
@@ -163,7 +250,7 @@ async function check() {
   running=true; $('broker-write').disabled=true;
   try {
     current=parse(); const snap=await snapshot(current);
-    preview=calc(current,snap.values,snap.first);
+    preview=calc(current,snap.values,snap.first,snap.formulas);
     const ready=preview.filter(x=>x.status==='READY');
     const podCount=ready.filter(x=>x.podReady).length, voyageCount=ready.filter(x=>x.voyageReady).length;
     display('Готово к записи POD (L): '+podCount+'; рейсов (H): '+voyageCount+'; пропущено: '+(preview.length-ready.length)+'\n'+resultText(preview));
@@ -175,7 +262,8 @@ async function write() {
   running=true;$('broker-write').disabled=true;
   try {
     const snap=await snapshot(current);
-    const latest=calc(current,snap.values,snap.first);
+    const latest=calc(current,snap.values,snap.first,snap.formulas);
+    if(JSON.stringify(latest)!==JSON.stringify(preview)) throw Error('Таблица изменилась. Выполните проверку повторно.');
     const approved=latest.filter(x=>x.status==='READY');
     const output=await Excel.run(async ctx=>{
       validateBook(current);
@@ -206,12 +294,14 @@ async function automatic(data) {
   if (running) throw Error('Broker POD занят');
   running = true;
   try {
-    if (data.app !== 'NECO_BROKER_POD' || data.schema !== 1 || !Array.isArray(data.rows) || data.rows.length > 20000) throw Error('Неверный Broker payload');
+    if (data.app !== 'NECO_BROKER_POD' || ![1,2].includes(data.schema) || !Array.isArray(data.rows) || !data.rows.length || data.rows.length>20000) throw Error('Неверный Broker payload');
+    if(data.rows.some(r=>!norm(r.booking)||!port(r.pol)||!containerType(r.type)||!Number.isSafeInteger(+r.qty)||+r.qty<1||!['COC','SOC'].includes(norm(r.soc)))) throw Error('Некорректная запись Брокера');
+    if(data.schema===2 && (data.rows.some(r=>!Number.isSafeInteger(r.sourceRow)||r.sourceRow<1)||new Set(data.rows.map(r=>r.sourceRow)).size!==data.rows.length)) throw Error('Проверьте номера строк Брокера');
     const snap=await snapshot(data);
-    const rows=calc(data,snap.values,snap.first);
+    const rows=calc(data,snap.values,snap.first,snap.formulas);
     const approved=rows.filter(x=>x.status==='READY');
     const written=[];let podCount=0, voyageCount=0;
-    await Excel.run(async ctx=>{
+    if(approved.length) await Excel.run(async ctx=>{
       validateBook(data);
       const ws=ctx.workbook.worksheets.getItem(data.sheet);
       ws.protection.load('protected,isPasswordProtected,isPaused'); await ctx.sync();
@@ -236,6 +326,29 @@ async function automatic(data) {
       }
       if(opErr) throw opErr;
     });
+    if(data.schema===2) {
+      const confirmed=new Map(written.map(x=>[x.row,x]));
+      const report=rows.map(r=>{
+        if(r.status==='choice') return r;
+        const w=confirmed.get(r.row);
+        return {booking:r.booking,type:r.type,row:r.row,status:w?'written':r.status==='READY'?'changed':r.status.toLowerCase(),
+          podWritten:!!w?.podWritten,voyageWritten:!!w?.voyageWritten,podFilled:!!r.podFilled,
+          why:!w && r.status==='READY'?'Строка изменилась. Перепроверьте её.':r.why||''};
+      });
+      const limit=210000;
+      let total=0;
+      const compact=[];
+      for(const row of report.sort((a,b)=>Number(['choice','conflict'].includes(b.status))-Number(['choice','conflict'].includes(a.status)))){
+        const bytes=new TextEncoder().encode(JSON.stringify(row)).length+1;
+        if(total+bytes>limit) continue;
+        total+=bytes;compact.push(row);
+      }
+      compact.unshift({status:'summary',pods:podCount,voyages:voyageCount,
+        filled:report.filter(x=>x.podFilled).length,skips:report.filter(x=>['skip','changed','soc','review'].includes(x.status)).length,
+        missing:report.filter(x=>x.why.includes('Нет города Drop Off')).length,
+        conflicts:report.filter(x=>x.status==='conflict').length,choices:report.filter(x=>x.status==='choice').length,omitted:report.length-compact.length});
+      return {written:written.length,rows:compact};
+    }
     if (!written.length) {
       const reasons=rows.length ? rows.slice(0,20).map(r=>r.booking+' '+r.status+' '+(r.why||'')).join('; ') : 'Совпадений по booking + POL + type среди последних 500 строк не найдено';
       throw Error('Broker POD/Voyage: записано 0. Кандидатов: '+rows.length+', готовых: '+approved.length+'. '+reasons+'; Excel: '+data.sheet+'. Проверьте POL, тип, количество, H и L.');
