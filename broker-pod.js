@@ -1,11 +1,11 @@
-/* NECO V18.0.8. Independent Broker POD updater. Existing booking transport is untouched. */
+/* NECO Broker POD: Xiamen spelling fix. Existing booking transport is untouched. */
 (function () {
 'use strict';
 const $ = id => document.getElementById(id);
 const norm = v => String(v == null ? '' : v).trim().replace(/\s+/g,' ').toUpperCase();
 const port = v => {
   const s = norm(v).replace(/\s/g,'');
-  const aliases = {QINGDAO:['QINGDAO','ЦИНДАО'],NANSHA:['NANSHA','НАНЬША'],NINGBO:['NINGBO','НИНБО','НИНГБО'],SHANGHAI:['SHANGHAI','ШАНХАЙ'],TIANJIN:['TIANJIN','ТЯНЬЦЗИНЬ'],DALIAN:['DALIAN','ДАЛЯНЬ'],RIZHAO:['RIZHAO','ЖИЧЖАО'],LIANYUNGANG:['LIANYUNGANG','ЛЯНЬЮНЬГАН','ЛЯНЬЮНЬГАНЬ'],WUHAN:['WUHAN','УХАНЬ'],XIAMEN:['XIAMEN','СЯМЫНЬ','СЯМЭНЬ']};
+    const aliases = {QINGDAO:['QINGDAO','ЦИНДАО'],NANSHA:['NANSHA','НАНЬША'],NINGBO:['NINGBO','НИНБО','НИНГБО'],SHANGHAI:['SHANGHAI','ШАНХАЙ'],TIANJIN:['TIANJIN','ТЯНЬЦЗИНЬ'],DALIAN:['DALIAN','ДАЛЯНЬ'],RIZHAO:['RIZHAO','ЖИЧЖАО'],LIANYUNGANG:['LIANYUNGANG','ЛЯНЬЮНЬГАН','ЛЯНЬЮНЬГАНЬ','ЛЯНЬЮНЬГАН','ЛЯНЬЮНЬГАНЬ','ЛЯНЬЮНЬГАНГ'],WUHAN:['WUHAN','УХАНЬ'],XIAMEN:['XIAMEN','СЯМЫНЬ','СЯМЭНЬ','СЯМЯНЬ']};
   return Object.keys(aliases).find(k => aliases[k].includes(s)) || s;
 };
 const containerType = v => norm(v).replace(/[\s'’′`“”"]/g,'');
